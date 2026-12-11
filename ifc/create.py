@@ -125,6 +125,25 @@ class IfcHelper(object):
         return wall
 
     @classmethod
+    def get_flip(cls, ifc_obj):
+        wall = cls.get_relating_element(ifc_obj)
+        result = 'UNKNOWN'
+        if not wall is None:
+            wall_np = ifcopenshell.util.placement.get_placement(wall.ObjectPlacement)
+            ifc_obj_np = ifcopenshell.util.placement.get_placement(ifc_obj.ObjectPlacement)
+            relative = np.linalg.inv(wall_np) @ ifc_obj_np
+            ifc_obj_y = relative[:3, 1]
+            dot = np.dot(ifc_obj_y, [0, 1, 0])
+            if dot < -0.9:
+                result = 'FLIPPED'
+            elif dot > 0.9:
+                result = 'NORMAL'
+            else:
+                result = 'OTHER ORIENTATION'
+
+        return result
+
+    @classmethod
     def obj_to_material_layer_set(cls, ifc_obj):
         material = ifcopenshell.util.element.get_material(ifc_obj)
         if material:
@@ -993,24 +1012,6 @@ def find_storey(ifc_model, building):
     if 0: print('adding to: {}: {} id: {}'.format(storey.is_a(), storey.Name, storey.id()))
 
     return storey
-
-def get_flip(ifc_obj):
-    wall = IfcHelper.get_relating_element(ifc_obj)
-    result = 'UNKNOWN'
-    if not wall is None:
-        wall_np = ifcopenshell.util.placement.get_placement(wall.ObjectPlacement)
-        ifc_obj_np = ifcopenshell.util.placement.get_placement(ifc_obj.ObjectPlacement)
-        relative = np.linalg.inv(wall_np) @ ifc_obj_np
-        ifc_obj_y = relative[:3, 1]
-        dot = np.dot(ifc_obj_y, [0, 1, 0])
-        if dot < -0.9:
-            result = 'FLIPPED'
-        elif dot > 0.9:
-            result = 'NORMAL'
-        else:
-            result = 'OTHER ORIENTATION'
-
-    return result
 
 def create_wall_type(ifc_model):
     wall_type = ifcopenshell.api.root.create_entity(
