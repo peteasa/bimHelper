@@ -10,7 +10,7 @@ The scripts allows me to export the basics of a design in an independent format 
 IfcHelper code is under development to make it easier to read and construct models.  Perhaps some of these helper routines can be used to help you with your project?  If you have any suggestions about improvements let me know!
 
 ## WORK IN PROGRESS
-These scripts are experimental so you are likely to loose data unless you are luck: so make a backup of any designs before attempting to use these scripts.
+These scripts are experimental so you are likely to loose data unless you are lucky: so make a backup of any designs before attempting to use these scripts.
 
 ## Supported features
 Load an existing Ifc design (-i) and add an example wall, saving the basics to a json file (BIM_test.json).  Note only a very basic Ifc design is supported right now.
@@ -29,10 +29,10 @@ The Blender scene used for the Ifc design data can be changed (-d).  By default 
 [Blender](https://github.com/blender) is a 3D modelling tool.
 
 ## IfcOpenShell
-[IfcOpenShell](https://github.com/ifcopenshell/ifcopenshell) can standalone but by using Bonsai can be used with Blender to create standards based building drawings
+[IfcOpenShell](https://github.com/ifcopenshell/ifcopenshell) can be used standalone but by using [Bonsai](https://github.com/IfcOpenShell/IfcOpenShell/tree/v0.9.0/src/bonsai) can be used with Blender to create standards based building drawings.
 
 ## Home Builder 5
-[Home Builder](https://creativedesigner3d.github.io/home_builder_3_docs/) ([home_builder_5](https://github.com/CreativeDesigner3D/home_builder_5)) is a 3D modelling tool that can help with interior design
+[Home Builder](https://creativedesigner3d.github.io/home_builder_3_docs/) ([home_builder_5](https://github.com/CreativeDesigner3D/home_builder_5)) is a 3D modelling tool that can help with interior design.
 
 ## Feedback is welcome!
 If you are interested in helping out with the development of these helper scripts create a Pull request and I will consider adding your contributions.
