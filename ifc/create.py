@@ -15,7 +15,6 @@ class IfcHelper(object):
     @classmethod
     def bpy_obj_by_id(cls, ifc_obj_id):
         """Strictly speaking this is a Bonsai helper"""
-        ifc_model = tool.Ifc.get()
         bpy_obj = None
         for o in bpy.data.objects:
             if hasattr(o, 'BIMObjectProperties'):
@@ -41,6 +40,21 @@ class IfcHelper(object):
         return parts[-1]
 
     @classmethod
+    def set_length_and_height_from_ifc_obj(cls, visitor):
+        opening = IfcHelper.get_opening(visitor.ifc_obj)
+        if opening is None:
+            print('WARNING {}: {} id: {} has no opening!'.format(
+                visitor.ifc_obj.is_a(), visitor.ifc_obj.Name, visitor.ifc_obj.id()))
+            visitor.length = 0.0
+            visitor.height = 0.0
+        else:
+            settings = ifcopenshell.geom.settings()
+            shape = ifcopenshell.geom.create_shape(settings, opening)
+            geometry = shape.geometry
+            visitor.length = round(ifcopenshell.util.shape.get_x(geometry), 5)
+            visitor.height = round(ifcopenshell.util.shape.get_z(geometry), 5)
+
+    @classmethod
     def child_is_mine(cls, ifc_elem, parent_obj, child_obj):
         rtn = False
         for d in child_obj.Decomposes:
@@ -50,6 +64,45 @@ class IfcHelper(object):
                 break
 
         return rtn
+
+    @classmethod
+    def get_parent(cls, child_obj):
+        parent = None
+        for rel in getattr(child_obj, 'Decomposes', []):
+            # IfcRelAggregates
+            parent = rel.RelatingObject
+            break
+
+        for rel in getattr(child_obj, 'ContainedInStructure', []):
+            # IfcRelContainedInSpatialStructure
+            parent = rel.RelatingStructure
+            break
+
+        return parent
+
+    @classmethod
+    def get_children(cls, parent_obj, child_obj_type = None):
+        children = []
+        for rel in getattr(parent_obj, 'IsDecomposedBy', []):
+            # is a IfcRelAggregates
+            if child_obj_type is None:
+                for c in rel.RelatedObjects:
+                    children.append(c)
+            else:
+                for c in rel.RelatedObjects:
+                    if c.is_a(child_obj_type):
+                        children.append(c)
+        for rel in getattr(parent_obj, 'ContainsElements', []):
+            # is a IfcRelContainedInSpatialStructure
+            if child_obj_type is None:
+                for c in rel.RelatedElements:
+                    children.append(c)
+            else:
+                for c in rel.RelatedElements:
+                    if c.is_a(child_obj_type):
+                        children.append(c)
+
+        return children
 
     @classmethod
     def get_fillers(cls, parent_obj, ifc_class = '*'):
@@ -155,7 +208,7 @@ class IfcHelper(object):
 
     @classmethod
     def set_length_and_height_from_ifc_obj(cls, visitor):
-        opening = IfcHelper.get_opening(visitor.ifc_obj)
+        opening = cls.get_opening(visitor.ifc_obj)
         if opening is None:
             print('WARNING {}: {} id: {} has no opening!'.format(
                 visitor.ifc_obj.is_a(), visitor.ifc_obj.Name, visitor.ifc_obj.id()))
@@ -459,15 +512,6 @@ class TypeProducts(Container):
                 obj.create()
             else:
                 print('TODO Type id: {} type: {} name: {}'.format(child.id(), child.is_a(), child.Name))
-        if 0:
-            print('ifc_obj: {} bpy_obj: {} objs#: {} bobjs#: {}'.format(
-                self.ifc_obj, self.bpy_obj, len(self.child_objs), len(self.child_bobjs)))
-            for o in self.child_objs:
-                print('{}: {} ifc_obj: {}: {} id: {} bpy_obj: {}'.format(
-                    o, self.child_objs[o].name, self.child_objs[o].ifc_obj.is_a(), self.child_objs[o].ifc_obj.Name,
-                    self.child_objs[o].ifc_obj.id(), self.child_objs[o].bpy_obj.name))
-            for o in self.child_bobjs:
-                print('{}: {}'.format(o, self.child_bobjs[o].name))
 
 class WallType(Container):
     """
@@ -495,7 +539,6 @@ class DoorType(Container):
 
     def read(self):
         super().read()
-        #self.thickness =
 
 class WindowType(Container):
     """
@@ -509,7 +552,6 @@ class WindowType(Container):
 
     def read(self):
         super().read()
-        #self.thickness =
 
 class Site(Container):
     """Multiple Site's can be active in a session
@@ -529,7 +571,6 @@ class Site(Container):
             elem = 'Building'
             for child in ifc_model.by_type('IfcBuilding'):
                 b_obj = tool.Ifc.get_object(child)
-                # print(self.name, child, child.id(), b_obj, b_obj.BIMObjectProperties.ifc_definition_id)
                 if IfcHelper.child_is_mine('{}{}'.format(self.prepend, self.elem),
                                          self.ifc_obj,
                                          child):
@@ -561,7 +602,6 @@ class Building(Container):
             elem = 'Storey'
             for child in ifc_model.by_type('IfcBuildingStorey'):
                 b_obj = tool.Ifc.get_object(child)
-                # print(self.name, child, child.id(), b_obj, b_obj.BIMObjectProperties.ifc_definition_id)
                 if IfcHelper.child_is_mine('{}{}'.format(self.prepend, self.elem),
                                          self.ifc_obj,
                                          child):
@@ -593,9 +633,7 @@ class Storey(Container):
         elem = 'Wall'
         for child in ifc_model.by_type('IfcWall'):
             for rel in child.ContainedInStructure:
-                # print(self.ifc_obj.id(), rel.id(), rel.RelatingStructure.is_a(), rel.RelatingStructure.id())
                 if rel.is_a('IfcRelContainedInSpatialStructure') and self.ifc_obj.id() == rel.RelatingStructure.id():
-                    #print(self.name, child, child.id(), b_obj, b_obj.BIMObjectProperties.ifc_definition_id)
                     bpy_obj = IfcHelper.bpy_obj_by_id(child.id())
                     if not bpy_obj is None:
                         elem = 'Wall'
@@ -654,7 +692,6 @@ class Geo(Meta):
                 pass
             else:
                 self.child_bobjs[c.name] = c
-            # print('{} found: {}'.format(self.name, c.name))
 
 class Wall(Geo):
     def __init__(self, **kwargs):
@@ -897,67 +934,44 @@ def load_project(args):
         props = tool.Project.get_project_props()
         props.should_save_metadata_for_this_file = True
 
+def bfind_ifc_obj(ifc_model, ifc_type, ifc_parent = None, ifc_obj_id = None):
+    ifc_obj = None
+    for cifc_obj in ifc_model.by_type(ifc_type):
+        if ifc_parent is None:
+            ifc_obj = cifc_obj
+            break
+        if not IfcHelper.child_is_mine(ifc_parent.is_a(), ifc_parent, cifc_obj):
+            continue
+        if ifc_obj_id is None:
+            ifc_obj = cifc_obj
+            break
+        if cifc_obj.id() == ifc_obj_id:
+            ifc_obj = cifc_obj
+            break
+
+    return ifc_obj
+
 def find_project(ifc_model):
-    project_name = None
-    project = next(
-        (s for s in ifc_model.by_type('IfcProject')
-         if s.Name == project_name),
-        None
-    )
-    if project is None:
-        project = ifc_model.by_type('IfcProject')[0]
+    project = bfind_ifc_obj(ifc_model, 'IfcProject')
+    if 0: print('adding to: {}: {} id: {}'.format(project.is_a(), project.Name, project.id()))
 
     return project
 
 def find_site(ifc_model, project):
-    site_name = None
-    site = next(
-        (s for s in ifc_model.by_type('IfcSite')
-         if s.Name == site_name),
-        None
-    )
-    if site is None:
-        site = ifc_model.by_type('IfcSite')[0]
-
-    ifcopenshell.api.aggregate.assign_object(
-        ifc_model,
-        products = [site],
-        relating_object = project
-    )
+    site = bfind_ifc_obj(ifc_model, 'IfcSite', project)
+    if 0: print('adding to: {}: {} id: {}'.format(site.is_a(), site.Name, site.id()))
 
     return site
 
 def find_building(ifc_model, site):
-    building_name = None
-    building = next(
-        (s for s in ifc_model.by_type('IfcBuilding')
-         if s.Name == building_name),
-        None
-    )
-    if building is None:
-        building = ifc_model.by_type('IfcBuilding')[0]
-    ifcopenshell.api.aggregate.assign_object(
-        ifc_model,
-        products = [building],
-        relating_object=site
-    )
+    building = bfind_ifc_obj(ifc_model, 'IfcBuilding', site)
+    if 0: print('adding to: {}: {} id: {}'.format(building.is_a(), building.Name, building.id()))
 
     return building
 
 def find_storey(ifc_model, building):
-    storey_name = None
-    storey = next(
-        (s for s in ifc_model.by_type('IfcBuildingStorey')
-         if s.Name == storey_name),
-        None
-    )
-    if storey is None:
-        storey = ifc_model.by_type('IfcBuildingStorey')[0]
-    ifcopenshell.api.aggregate.assign_object(
-        ifc_model,
-        products = [storey],
-        relating_object = building
-    )
+    storey = bfind_ifc_obj(ifc_model, 'IfcBuildingStorey', building)
+    if 0: print('adding to: {}: {} id: {}'.format(storey.is_a(), storey.Name, storey.id()))
 
     return storey
 
@@ -1078,9 +1092,9 @@ def add_wall_view(ifc_model, wall, context, subcontext, target_view, common_sett
 
 def add_wall_representations(ifc_model, wall, dimensions):
     common_settings = {
-        'length': dimensions[0], # length,
-        'height': dimensions[2], # height,
-        'thickness': dimensions[1], # thickness
+        'length': dimensions[0],
+        'height': dimensions[2],
+        'thickness': dimensions[1],
     }
 
     add_wall_view(ifc_model, wall, 'Plan', 'Axis', 'GRAPH_VIEW', common_settings)
@@ -1114,7 +1128,7 @@ def create_blender_mesh(storey, ifc_obj):
     collection = bpy.data.collections.get('IfcBuildingStorey/{}'.format(storey.Name))
     settings = ifcopenshell.geom.settings()
     shape = ifcopenshell.geom.create_shape(settings, ifc_obj)
-    #shape = tool.Loader.create_generic_shape(ifc_obj)
+    # Bonsai alternative: shape = tool.Loader.create_generic_shape(ifc_obj)
     mesh = tool.Loader.create_mesh_from_shape(shape.geometry)
     mesh.name = tool.Loader.get_mesh_name_from_shape(shape.geometry)
     tool.Loader.link_mesh(shape, mesh)
@@ -1476,7 +1490,7 @@ def assign_mesh_to_ifc_obj_old(ifc_model, ifc_obj_type, ifc_obj, mesh = None):
     if mesh is None:
         settings = ifcopenshell.geom.settings()
         shape = ifcopenshell.geom.create_shape(settings, ifc_obj)
-        #shape = tool.Loader.create_generic_shape(ifc_obj)
+        # Bonsai alternative: shape = tool.Loader.create_generic_shape(ifc_obj)
         geometry = shape.geometry
         mesh = tool.Loader.create_mesh_from_shape(geometry)
         mesh.name = tool.Loader.get_mesh_name_from_shape(geometry)
