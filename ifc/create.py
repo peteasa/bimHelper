@@ -40,32 +40,6 @@ class IfcHelper(object):
         return parts[-1]
 
     @classmethod
-    def set_length_and_height_from_ifc_obj(cls, visitor):
-        opening = IfcHelper.get_opening(visitor.ifc_obj)
-        if opening is None:
-            print('WARNING {}: {} id: {} has no opening!'.format(
-                visitor.ifc_obj.is_a(), visitor.ifc_obj.Name, visitor.ifc_obj.id()))
-            visitor.length = 0.0
-            visitor.height = 0.0
-        else:
-            settings = ifcopenshell.geom.settings()
-            shape = ifcopenshell.geom.create_shape(settings, opening)
-            geometry = shape.geometry
-            visitor.length = round(ifcopenshell.util.shape.get_x(geometry), 5)
-            visitor.height = round(ifcopenshell.util.shape.get_z(geometry), 5)
-
-    @classmethod
-    def child_is_mine(cls, ifc_elem, parent_obj, child_obj):
-        rtn = False
-        for d in child_obj.Decomposes:
-            parent = d.RelatingObject
-            if parent.is_a(ifc_elem) and parent.id() == parent_obj.id():
-                rtn = True
-                break
-
-        return rtn
-
-    @classmethod
     def get_parent(cls, child_obj):
         parent = None
         for rel in getattr(child_obj, 'Decomposes', []):
@@ -103,6 +77,17 @@ class IfcHelper(object):
                         children.append(c)
 
         return children
+
+    @classmethod
+    def child_is_mine(cls, ifc_elem, parent_obj, child_obj):
+        rtn = False
+        for d in child_obj.Decomposes:
+            parent = d.RelatingObject
+            if parent.is_a(ifc_elem) and parent.id() == parent_obj.id():
+                rtn = True
+                break
+
+        return rtn
 
     @classmethod
     def get_fillers(cls, parent_obj, ifc_class = '*'):
