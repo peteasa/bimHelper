@@ -207,6 +207,34 @@ class IfcHelper(object):
             visitor.height = round(ifcopenshell.util.shape.get_z(geometry), 5)
 
     @classmethod
+    def get_representations(cls, ifc_obj, context = None, subcontext = None, target_view = None):
+        representations = []
+        for rep in getattr(ifc_obj.Representation, 'Representations', []) or []:
+            if context is None and subcontext is None and target_view is None:
+                representations.append(rep)
+                continue
+            """See for example Plan context type https://standards.buildingsmart.org/IFC/RELEASE/IFC4/FINAL/HTML/link/ifcgeometricrepresentationcontext.htm
+            """
+            r_context = rep.ContextOfItems.ContextType
+            if not context is None and context in r_context:
+                representations.append(rep)
+                continue
+            """See for example Footprint subcontext type https://standards.buildingsmart.org/IFC/RELEASE/IFC4/FINAL/HTML/link/footprint-geometry.htm
+            """
+            r_subcontext = rep.ContextOfItems.ContextIdentifier
+            if not subcontext is None and subcontext in r_subcontext:
+                representations.append(rep)
+                continue
+            """For example PLAN_VIEW See: https://standards.buildingsmart.org/IFC/RELEASE/IFC4/FINAL/HTML/link/ifcgeometricrepresentationcontext.htm
+            """
+            r_target_view = rep.ContextOfItems.TargetView
+            if not target_view is None and target_view in r_target_view:
+                representations.append(rep)
+                continue
+
+        return representations
+
+    @classmethod
     def representations_visitor(cls, parent, item, visitor, visited_maps = None, depth = 0):
         if visited_maps is None:
             visited_maps = set()
@@ -230,7 +258,7 @@ class IfcHelper(object):
 
     @classmethod
     def visit_ifc_obj_representations(cls, ifc_obj, visitor):
-        for representation in ifc_obj.Representation.Representations:
+        for representation in getattr(ifc_obj.Representation, 'Representations', []) or []:
             visitor(ifc_obj, representation, start_root = True)
             for item in representation.Items:
                 cls.representations_visitor(representation, item, visitor)
@@ -903,9 +931,15 @@ def load_project(args):
         )
 
         if 0:
+            # Note schema information etc is also available from the
+            # runtime ifc_model
             from bonsai.bim.ifc import IFC_CONNECTED_TYPE, IfcStore
+            print('INFORMATION Ifc project schema is: {} / {}'.format(
+                IfcStore.file.schema_identifier,
+                IfcStore.file.schema_version))
 
             ifc_file = IfcStore.get_file()
+
     elif hasattr(bpy.ops.bim, 'create_project'):
         print('creating new IPC project')
         bpy.ops.bim.new_project(preset='metric_m')
@@ -1678,6 +1712,12 @@ def create_window(ifc_model, storey, wall, window_type = None):
 if __name__ == '__main__':
     args = get_args()
     load_project(args)
+
+    if 1:
+        ifc_model = tool.Ifc.get()
+        print('INFORMATION Ifc project schema is: {} / {}'.format(
+            ifc_model.schema_identifier,
+            ifc_model.schema_version))
 
     if 1:
         ifc_model, storey, ifc_obj, bpy_obj = create_wall()
