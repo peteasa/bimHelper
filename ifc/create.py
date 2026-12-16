@@ -40,6 +40,20 @@ class IfcHelper(object):
         return parts[-1]
 
     @classmethod
+    def get_ends(cls, ifc_obj):
+        """Strictly speaking this is a Bonsai helper"""
+        length = 0.0
+        shape = tool.Wall.get_length_and_height(ifc_obj)
+        if not shape is None:
+            length = round(float(shape[0]), 5)
+        matrix_np = ifcopenshell.util.placement.get_placement(ifc_obj.ObjectPlacement, should_return_si=True)
+        xyz_near = matrix_np[:, 3][:3]
+        far_end_np = matrix_np @ Vector((length, 0, 0, 1))
+        xyz_far = far_end_np[:3]
+
+        return (xyz_near, xyz_far)
+
+    @classmethod
     def get_parent(cls, child_obj):
         parent = None
         for rel in getattr(child_obj, 'Decomposes', []):
@@ -77,6 +91,14 @@ class IfcHelper(object):
                         children.append(c)
 
         return children
+
+    @classmethod
+    def visit_children(cls, children, visitor, child_obj_type = None):
+        for child in children:
+            if not child_obj_type is None and not child.is_a(child_obj_type):
+                continue
+
+            visitor(child)
 
     @classmethod
     def child_is_mine(cls, ifc_elem, parent_obj, child_obj):
@@ -651,8 +673,15 @@ class Storey(Container):
     """
     """
     def __init__(self, **kwargs):
+        self.ifc_objs = {}
         kwargs['prepend'] = 'IfcBuilding'
         super().__init__('Storey', **kwargs)
+
+    def visit_ifc_children(self, visitor, ifc_obj_type = None):
+        children = IfcHelper.get_children(self.ifc_obj)
+        for child in children:
+            if child.is_a(ifc_obj_type):
+                visitor(child)
 
     def create(self):
         super().create(self.ifc_obj)
@@ -690,6 +719,13 @@ class Storey(Container):
                                     ifc_obj = ifc_obj,
                                     bpy_obj = bpy_obj)
 
+        pathexplorer = PathExplorer(self)
+        self.visit_ifc_children(pathexplorer.wall_visitor, ifc_obj_type = 'IfcWall')
+        for k, v in pathexplorer.paths.items():
+            for wall, end in v.items():
+                if wall in self.child_objs:
+                    self.child_objs[wall].paths[k] = v
+
 class Room(Container):
     """Multiple Room's can be active in a session
     these can simply be blender scenes
@@ -725,11 +761,132 @@ class Geo(Meta):
             else:
                 self.child_bobjs[c.name] = c
 
+class PathExplorer:
+    @classmethod
+    def populate_paths(cls, paths, name, ends):
+        if not ends[0] in paths:
+            paths[ends[0]] = {}
+        if not name in paths[ends[0]]:
+            paths[ends[0]][name] = 'near'
+        if not ends[1] in paths:
+            paths[ends[1]] = {}
+        if not name in paths[ends[1]]:
+            paths[ends[1]][name] = 'far'
+
+    def __init__(self, container):
+        self.container = container
+        self.paths = {}
+
+    def add_ifc_obj(self, ifc_obj):
+        name = IfcHelper.bpy_obj_to_name('Ifc', 'Wall', IfcHelper.bpy_obj_by_id(ifc_obj.id()))
+        self.populate_paths(self.paths, name, self.container.child_objs[name].ends)
+
+        return name
+
+    def _conn_visitor(self, conn_type, cu, other):
+        # https://standards.buildingsmart.org/IFC/RELEASE/IFC4/FINAL/HTML/ (no picture)
+        # https://standards.buildingsmart.org/IFC/RELEASE/IFC4_3/HTML/lexical/IfcConnectionTypeEnum.htm
+        # https://standards.buildingsmart.org/IFC/RELEASE/IFC4/FINAL/HTML/ (no picture)
+        # https://standards.buildingsmart.org/IFC/RELEASE/IFC4_1/FINAL/HTML/link/ifcrelconnectspathelements.htm
+        # ConnectionType can be one of ATSTART, ATPATH, ATEND (or NOTDEFINED)
+        # the origin and end of the wall are separate to the path ie
+        # the origin local coordinates: (0,0,0) may have the ConnectionType ATSTART or ATEND
+        #
+        # src/bonsai/bonsai/bim/module/model/profile.py
+        # The Bonsai Description can contain BUTT or MITRE or None (not part of Ifc4)
+        #
+        if 'ATPATH' in conn_type:
+            if 0:
+                print(cu.ends, other.ends,
+                      Wall.point_on_local_x(cu.start, cu.end, cu.line, Vector(other.ends_np[0])),
+                      Wall.point_on_local_x(cu.start, cu.end, cu.line, Vector(other.ends_np[1])))
+            if Wall.point_on_local_x(cu.start, cu.end, cu.line, Vector(other.ends_np[0])):
+                self.paths[other.ends[0]][cu.name] = 'onlocalx'
+            elif Wall.point_on_local_x(cu.start, cu.end, cu.line, Vector(other.ends_np[1])):
+                self.paths[other.ends[1]][cu.name] = 'onlocalx'
+
+    def wall_visitor(self, ifc_obj):
+        name = self.add_ifc_obj(ifc_obj)
+        if 0:
+            print('Path connections for {}: {} id: {} ends: {}'.format(
+                ifc_obj.is_a(), name, ifc_obj.id(), self.container.child_objs[name].ends))
+        if 0:
+            print('Topology ConnectedFrom: previous to {} id: {}: '.format(ifc_obj.is_a(), ifc_obj.id()))
+        for c in ifc_obj.ConnectedFrom:
+            if not c.is_a('IfcRelConnectsPathElements'):
+                continue
+            cu = c.RelatedElement
+            if cu.id() == ifc_obj.id():
+                bk = c.RelatingElement
+                name_bk = self.add_ifc_obj(bk)
+                self._conn_visitor(c.RelatedConnectionType,
+                                   self.container.child_objs[name],
+                                   self.container.child_objs[name_bk])
+                if 0:
+                    print(c.is_a(), c.id(),
+                          bk.is_a(), bk.id(), c.RelatingConnectionType, c.Description,
+                          c.RelatedConnectionType, cu.is_a(), cu.id(),
+                          c.RelatingPriorities, c.RelatedPriorities, c.ConnectionGeometry)
+            else:
+                print('WARNING invalid {}: {} id: {} is: {}'.format(
+                    ifc_obj.is_a(), name, ifc_obj.id(),
+                    c.RelatedElement.id()))
+
+        if 0:
+            print('Topology {} id: {} ConnectedTo: next'.format(ifc_obj.is_a(), ifc_obj.id()))
+        for c in ifc_obj.ConnectedTo:
+            if not c.is_a('IfcRelConnectsPathElements'):
+                continue
+            cu = c.RelatingElement
+            if cu.id() == ifc_obj.id():
+                fw = c.RelatedElement
+                name_fw = self.add_ifc_obj(fw)
+                self._conn_visitor(c.RelatingConnectionType,
+                                   self.container.child_objs[name],
+                                   self.container.child_objs[name_fw])
+                if 0:
+                    print(c.is_a(), c.id(),
+                          cu.is_a(), cu.id(), c.RelatingConnectionType, c.Description,
+                          c.RelatedConnectionType, fw.is_a(), fw.id(),
+                          c.RelatingPriorities, c.RelatedPriorities, c.ConnectionGeometry)
+            else:
+                print('WARNING invalid {}: {} id: {} is: {}'.format(
+                    ifc_obj.is_a(), name, ifc_obj.id(),
+                    c.RelatingElement.id()))
+
 class Wall(Geo):
+    @classmethod
+    def point_on_local_x(cls, start, end, line, point, tolerance = 0.001):
+        if line.length == 0:
+            return (point - start).length <= tolerance
+
+        to_point = point - start
+        t = to_point.dot(line) / line.length_squared
+        closest = start + t * line
+        distance = (point - closest).length
+
+        return distance <= tolerance and -tolerance <= t * line.length <= line.length + tolerance
+
+    @classmethod
+    def ends_to_names(cls, ends_np):
+        rtn = [0, 0]
+        for e in range(2):
+            for c in range(3):
+                rtn[e] += int(pow(1000, c) * (100 + int(10 * round(float(ends_np[e][c]), 3))))
+
+        return rtn
+
     def __init__(self, **kwargs):
+        self.ends_np = None
+        self.start = None
+        self.end = None
+        self.line = None
         if 'parent' in kwargs and 'Ifc' in kwargs['parent'].prepend:
             kwargs['prepend'] = 'IfcWall/'
+
+        self.ends = None
         super().__init__('Wall', **kwargs)
+        self.paths = {}
 
     def create(self):
         # reference
@@ -746,6 +903,12 @@ class Wall(Geo):
                 wall.set_input('Thickness', self.thickness)
             super().create(wall)
         else:
+            self.ends_np = IfcHelper.get_ends(self.ifc_obj)
+            self.ends = self.ends_to_names(self.ends_np)
+            self.start = Vector(self.ends_np[0])
+            self.end = Vector(self.ends_np[1])
+            self.line = self.end - self.start
+
             IfcHelper.set_position_from_ifc_obj(self)
             shape = tool.Wall.get_length_and_height(self.ifc_obj)
             if not shape is None:
