@@ -11,7 +11,7 @@ from mathutils import Matrix, Vector
 import numpy as np
 import sys
 
-class IfcHelper(object):
+class IfcHelper:
     @classmethod
     def bpy_obj_by_id(cls, ifc_obj_id):
         """Strictly speaking this is a Bonsai helper"""
@@ -304,10 +304,122 @@ class IfcHelper(object):
             for item in representation.Items:
                 cls.representations_visitor(representation, item, visitor)
 
-class Meta(object):
+class Meta:
+    def __init__(self):
+        self._dont_save = set()
+        if not hasattr(self, 'basefn'):
+            self.basefn = type(self).__name__.lower()
+
+        # find all the setters in the hierarchy
+        self._setters = { name
+                          for cls in type(self).__mro__
+                          for name, prop in cls.__dict__.items()
+                          if isinstance(prop, property) and prop.fset is not None }
+        if not hasattr(self, '_dont_load'):
+            self._dont_load = set()
+        self._populate_dont_save()
+
+    def _populate_dont_save(self):
+        self._dont_save = set(self.__dict__)
+
+    @property
+    def get(self):
+        if 0:
+            rtn = {}
+            for k, v in self.__dict__.items():
+                if not self._dont_save_member(k):
+                    try:
+                        val = self._serialise(v)
+                        json.dumps( {k: val} )
+                        rtn[self._member_to_name(k)] = val
+                    except:
+                        print('WARNING serialise of {} not supported: {}'.format(k, type(v)))
+                        self._dont_save.add(k)
+        else:
+            rtn = { self._member_to_name(k): self._serialise(v)
+                    for k, v in self.__dict__.items()
+                    if not self._dont_save_member(k) }
+
+        return rtn
+
+    def _member_to_name(self, k):
+        rtn = k
+        if '_' == k[0] and k[1:] in self._setters:
+            rtn = k[1:]
+
+        return rtn
+
+    def _name_to_member(self, k):
+        rtn = k
+        if k in self._setters:
+            rtn = '_' + k
+
+        return rtn
+
+    def _dont_save_member(self, k):
+        rtn = False
+        if k in self._dont_save:
+            rtn = True
+        elif '_' == k[0] and k[1:] in self._setters:
+            rtn = False
+
+        return rtn
+
+    @classmethod
+    def _serialise(cls, value):
+        rtn = value
+        # TODO requires matching load()
+        # TODO perhaps convert numpy arrays to lists and back again!
+        # if isinstance(value, Meta):
+        if isinstance(value, dict):
+            rtn = {k: cls._serialise(v) for k, v in value.items()}
+        elif isinstance(value, (list, tuple)):
+            rtn = [cls._serialise(v) for v in value]
+
+        return rtn
+
+    @classmethod
+    def save_json(cls, basefn, io):
+        if 0 < len(basefn):
+            with open('{}.json'.format(basefn), 'w') as fh:
+                #json.dump(io, fh, indent=4)
+                json.dump(io, fh)
+        else:
+            print('ERROR failed to save {}.json'.format(basefn))
+
+    def save(self, basefn = None):
+        if basefn is None:
+            basefn = self.basefn
+        self.save_json(basefn, self.get)
+
+    @classmethod
+    def load_json(cls, basefn):
+        io = {}
+        jsonfn = '{}.json'.format(basefn)
+        try:
+            with open(jsonfn) as fh:
+                io = json.load(fh)
+        except:
+            print('ERROR failed to load {}'.format(jsonfn))
+            io = {}
+
+        return io
+
+    def load(self, basefn = None, io = None):
+        if io is None:
+            if basefn == None:
+                basefn = self.basefn
+            io = self.load_json(basefn)
+        for k, v in io.items():
+            if k in self._dont_load:
+                continue
+            if k in self._setters:
+                setattr(self, '_{}'.format(k), v)
+            else:
+                setattr(self, '{}'.format(k), v)
+
+class CMeta(Meta):
     def __init__(self, elemtype, elem, **kwargs):
-        self._startdir = None
-        self._typeSpecificKwargs = kwargs
         self.elemtype = elemtype.strip()
         if not 'prepend' in kwargs and 'parent' in kwargs and not kwargs['parent'] is None:
             kwargs['prepend'] = kwargs['parent'].prepend
@@ -324,14 +436,14 @@ class Meta(object):
         self.name = name
         self.child_objs = {}
         self.child_bobjs = {}
+        self.hb_obj = None
         self.ifc_obj = kwargs['ifc_obj'] if 'ifc_obj' in kwargs else None
         self.bpy_obj = kwargs['bpy_obj'] if 'bpy_obj' in kwargs else None
+        super().__init__()
 
-    def _finish_init(self):
-        self._startdir = dir(self)
         self.children = []
-        for k in self._typeSpecificKwargs:
-            setattr(self, k, self._typeSpecificKwargs[k])
+        for k, v in kwargs.items():
+            setattr(self, k, v)
 
     @property
     def reference(self):
@@ -345,7 +457,7 @@ class Meta(object):
 
     @property
     def get(self):
-        rtn = {'data': {a: getattr(self, a) for a in dir(self) if not a in self._startdir}}
+        rtn = {'data': super().get}
         for c in self.child_objs:
             if not c in rtn['data']['children']:
                 rtn['data']['children'].append(c)
@@ -393,49 +505,39 @@ class Meta(object):
 
         print('reading', self.name)
 
-    def load(self, parentio = None):
-        data = {}
-        if parentio is None:
-            try:
-                with open('{}.json'.format(self.name.strip()), 'r') as fh:
-                    io = json.load(fh)
-            except:
-                io = {}
-        else:
-            io = parentio[self.name]
+    def childern_to_save(self):
+        self.children = []
+        for k, v in self.child_objs.items():
+            if hasattr(v, 'dontsave') and v.dontsave:
+                continue
 
-        if isinstance(io, dict):
-            for k, v in io.items():
-                data[k] = v
+            self.children.append(k)
 
-        return data
-
-    def save(self, parentio = None):
+    def save(self, basefn = None, parentio = None):
         io = {}
         if not parentio is None:
             io = parentio
 
         io[self.name] = self.get
-        print('save', self.name, io[self.name])
         ref = self.reference
-        for c in ref:
-            io[self.name][c] = ref[c]
+        for k, v in ref.items():
+            io[self.name][k] = v
+        self.childern_to_save()
         for c in self.children:
             if c in self.child_objs:
-                self.child_objs[c].save(io)
+                self.child_objs[c].save(parentio = io)
 
         if parentio is None:
-            with open('{}.json'.format(self.name.strip()), 'w') as fh:
-                print('save', io.keys())
-                fh.write( json.dumps( io ) )
+            if basefn is None:
+                basefn = self.basefn
+            self.save_json(basefn, io)
 
-class Container(Meta):
+class Container(CMeta):
     """Examples are blender scenes and IfcProject
     only contains lists of names of other items
     """
     def __init__(self, elem, **kwargs):
         super().__init__('Container', elem, **kwargs)
-        self._finish_init()
 
     def getBpobj(self, name):
         # print(name, self.ifc_obj, self.ifc_obj.id())
@@ -505,13 +607,9 @@ class IfcProject(Container):
             else:
                 print('TODO addSite id: {} name: {}'.format(s.id(), s.Name))
 
-    def savejson(self, basefn):
-        if 0 < len(basefn):
-            top = {}
-            super().save(top)
-            with open('{}.json'.format(basefn), 'w') as fh:
-                print('save', top.keys())
-                fh.write( json.dumps( top ) )
+    def saveifc(basefn):
+        print('INFO saving: {}.ifc'.format(basefn))
+        bpy.ops.bim.save_project(filepath=basefn)
 
 class HBProject(Container):
     """Only one HBProject is active in a session
@@ -519,13 +617,10 @@ class HBProject(Container):
     def __init__(self, **kwargs):
         super().__init__('Project', **kwargs)
 
-    def save(self, basefn):
-        top = {}
-        with open('{}.json'.format(basefn), 'w') as fh:
-            print('save', top.keys())
-            fh.write( json.dumps( top ) )
-
-        bpy.ops.wm.save_mainfile(filepath='{}.blend'.format(basefn))
+    def savehb(self, basefn):
+        # Note no need to save args.blenderfn if ifc project has been saved!
+        # bpy.ops.wm.save_mainfile(filepath='{}.blend'.format(basefn))
+        pass
 
 class TypeProducts(Container):
     """
@@ -733,13 +828,11 @@ class Room(Container):
     def __init__(self, elem, **kwargs):
         super().__init__('', 'Room', **kwargs)
 
-class Geo(Meta):
+class Geo(CMeta):
     """Geo Objects can contain other Geo Objects
     """
     def __init__(self, elem, **kwargs):
         super().__init__('Geo', elem, **kwargs)
-
-        self._finish_init()
 
     def getBpobj(self, name):
         self.bpy_obj = None
@@ -1071,7 +1164,10 @@ def get_args():
     parser.add_argument('-j', '--jsonfn', dest='jsonfn', type = str, help='base of filename <base>.json to load', default='')
 
     args = parser.parse_args(argv)
-    args.blenderfn = sys.argv[1]
+    if '.blend' == sys.argv[1][-6:]:
+        args.blenderfn = sys.argv[1]
+    else:
+        args.blenderfn = ''
 
     # today = '{}'.format(''.join(datetime.date.today().isoformat().split('-')))
 
@@ -1899,7 +1995,7 @@ if __name__ == '__main__':
 
     # TEMP for now only save the json file
     if 1 and 0 < len(args.basefn):
-        ifcproject.savejson(args.basefn)
+        ifcproject.save(basefn = args.basefn)
 
     if 0 and 0 < len(args.basefn):
-        ifcproject.save(args.basefn)
+        ifcproject.saveifc(args.basefn)
