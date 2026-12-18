@@ -12,6 +12,12 @@ IfcHelper code is under development to make it easier to read and construct mode
 ## WORK IN PROGRESS
 These scripts are experimental so you are likely to loose data unless you are lucky: so make a backup of any designs before attempting to use these scripts.
 
+## Compatibility between Ifc and Home Builder
+
+One significant difference between the two systems is that Home Builder names items in line with Blender object naming requirements.  Ifc on the other hand is not dependent on Blender and does not save its data to the .blend file.  Each Ifc object has a unique global ID and a second id that I use most frequently.  Thus Bonsai can create walls in a different order and get Blender to generate a different Blender name for the same object in different sessions.
+
+To begin to explore ways to tackle this significant difference I have create a new naming system for each wall using the end points of the walls to create a unique name.
+
 ## Supported features
 Load an existing Ifc design (-i) and add an example wall, saving the basics to a json file (BIM_test.json).  Note only a very basic Ifc design is supported right now.
 ```
@@ -23,7 +29,7 @@ Create a new Ifc design with the example wall, saving the basics to a json file 
 cd ifc
 blender --python create.py -- -b BIM_test -d BIM
 ```
-The Blender scene used for the Ifc design data can be changed (-d).  By default Ifc uses the default scene (Scene ;  Scene Collection).  Control over the selected scene allows Ifc data to be saved in a different place to Home Builder data.  The scripts also allow the automation of saving both Ifc data and Blender data.  Without the appropriate configuration when the Ifc project is saved any local Blender specific modifications are lost.
+The Blender scene used for the Ifc design data can be changed (-d).  By default Ifc uses the default scene {Scene ;  Scene Collection}.  Control over the selected scene allows Ifc data to be saved in a different place to Home Builder data.  The scripts also allow the automation of saving both Ifc data and Blender data.  Without the appropriate configuration when the Ifc project is saved any local Blender specific modifications are lost.
 
 ## Blender
 [Blender](https://github.com/blender) is a 3D modelling tool.
